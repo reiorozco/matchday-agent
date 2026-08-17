@@ -55,7 +55,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default=None,
-        help="LLM model (overrides $LLM_MODEL). E.g. llama-3.3-70b-versatile.",
+        help="LLM model (overrides $LLM_MODEL). E.g. openai/gpt-oss-120b.",
     )
     return parser.parse_args(argv)
 
@@ -72,7 +72,7 @@ def _resolve_session_id(cli_value: str | None) -> str:
 
 def _resolve_model_id(cli_provider: str | None, cli_model: str | None) -> str:
     provider = cli_provider or os.environ.get("LLM_PROVIDER", "groq")
-    model = cli_model or os.environ.get("LLM_MODEL", "llama-3.3-70b-versatile")
+    model = cli_model or os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")
     return f"{provider}:{model}"
 
 

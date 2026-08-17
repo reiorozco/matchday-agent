@@ -2874,3 +2874,120 @@ against the placeholders introduced by this pass will not re-trigger.
 
 **Related**: § 8.11 (original RLS observation, now closed). Same pattern as
 § 8.10 (MCP read-only forces psycopg fallback for DDL).
+
+---
+
+## 8.15 — Groq retired `llama-3.3-70b-versatile`: migration to `openai/gpt-oss-120b`
+
+**Trigger** (2026-08-17): every `/chat` and `/chat/stream` request returned
+
+```
+NotFoundError: Error code: 404 - {'error': {'message': 'The model
+`llama-3.3-70b-versatile` does not exist or you do not have access to it.',
+'type': 'invalid_request_error', 'code': 'model_not_found'}}
+```
+
+**Root cause**: not our code, not our credentials, not Supabase. Groq
+**shut the model down on 2026-08-16** — announced by email on 2026-06-17 and
+listed at <https://console.groq.com/docs/deprecations>. Same wave retired
+`llama-3.1-8b-instant`. The deprecation applies to free and developer tier;
+committed-spend enterprise contracts were exempt. Our request hit the shutdown
+the day after it landed.
+
+Confirmed empirically rather than assumed — `GET /openai/v1/models` with our
+own key no longer lists it, while the key itself is valid:
+
+```
+openai/gpt-oss-120b   openai/gpt-oss-20b   openai/gpt-oss-safeguard-20b
+qwen/qwen3.6-27b      groq/compound        groq/compound-mini        ...
+llama-3.3-70b-versatile present? False
+```
+
+**Candidate evaluation** — Groq recommends `openai/gpt-oss-120b` *or*
+`qwen/qwen3.6-27b`. We probed both against our actual constraints
+(`.bind_tools()` + `astream()` + `streaming.extract_chunk_text`):
+
+| Candidate | Tool calls | Streamed content | Verdict |
+|---|---|---|---|
+| `openai/gpt-oss-120b` | ✅ emitted | clean `str`, reasoning kept out-of-band | **chosen** |
+| `qwen/qwen3.6-27b` | ❌ none emitted | leaks raw `<think>…</think>` into content | rejected |
+
+Qwen would have been a silent double failure: the agent would stop calling
+tools *and* the SSE `token` stream would spray chain-of-thought into the
+frontend, because `extract_chunk_text` passes `str` content through verbatim
+(§ 1.5). Worth the 5 minutes of probing.
+
+**Behavioural delta accepted**: `gpt-oss-120b` issues tool calls
+**sequentially**, one per ReAct hop, even when asked for five leagues at once
+and even with `parallel_tool_calls=True`. Anchor use case 4 ("most contested
+league") therefore costs 5 hops instead of 1 parallel fan-out. Results stay
+correct — `create_react_agent(version="v2")` just loops — so this is a latency
+trade, not a correctness one. Noted here so a future reader does not mistake
+it for a regression in the graph.
+
+**Change set** (model id was duplicated in 6 places — see § 3.6's
+"zero-code provider swap" promise, which held: no *logic* changed):
+
+| File | Change |
+|---|---|
+| `fly.toml` | `[env] LLM_MODEL` → `openai/gpt-oss-120b` |
+| `.env.example` / local `.env` | same, + retirement note |
+| `src/matchday_agent/app.py` | `_resolve_model_id()` fallback default |
+| `src/matchday_agent/cli.py` | fallback default + `--model` help text |
+| `src/matchday_agent/evals/runner.py` | fallback default |
+| `scripts/llm_smoke.py` | fallback default |
+
+**Fly.io gotcha — secret shadowed `fly.toml`**: `LLM_MODEL` and
+`LLM_PROVIDER` existed *both* as `fly secrets` (left over from the § 8.10-era
+Gemini swap) and as `fly.toml [env]` entries. Secrets win at runtime, so
+editing `fly.toml` alone would have redeployed and changed **nothing** —
+a silent no-op that looks like a caching bug. Fixed by staging the secret to
+the same value before deploying:
+
+```bash
+fly secrets set --stage LLM_MODEL=openai/gpt-oss-120b LLM_PROVIDER=groq -a matchday-agent
+fly deploy
+```
+
+Both sources now agree. Same failure family as § 8.1 (`fly secrets set` does
+not rebuild the image): **Fly config has two sources of truth and they
+disagree quietly.**
+
+### 8.15.a — Free-tier budget is now ≈ one agent turn per minute
+
+Measured after the swap, and it reframes the README's old "100 k tokens/day"
+note (§ 8.8), which was a *daily* cap. `gpt-oss-120b` on our tier is capped
+**per minute**:
+
+```
+x-ratelimit-limit-tokens: 8000        # TPM
+before one /chat turn:  7923 remaining
+after  one /chat turn:   150 remaining   -> ~7773 tokens consumed
+x-ratelimit-reset-tokens: 58.9s
+```
+
+One turn burns **97 % of the per-minute budget** — the system prompt plus
+7 tool schemas plus accumulated tool results ride along on *every* ReAct hop,
+so cost scales with hop count.
+
+Consequence, and the reason this is written down: **isolated turns are fast
+(7.4 s warm)**, but a second question inside the same minute gets throttled and
+`langchain-groq` backs off. A back-to-back benchmark measured 27 s / 70 s /
+130 s and *looked* like a model regression; SSE event timestamps showed the
+truth — a 21.8 s dead gap between two tool hops while the model itself answers
+in < 1 s. Do not re-diagnose this as slow inference.
+
+Options if this ever needs to be better, cheapest first:
+
+1. **Leave it.** Portfolio demo traffic is bursty-but-sparse; 7.4 s is fine.
+2. **Swap provider** — already supported, zero code, `GOOGLE_API_KEY` is
+   already a Fly secret:
+   `fly secrets set LLM_PROVIDER=google_genai LLM_MODEL=gemini-flash-latest -a matchday-agent`
+3. **Shrink per-hop context** (fewer bound tools, or trim tool output) — real
+   work, only worth it under real traffic.
+4. Upgrade the Groq tier.
+
+**Rule of thumb**: pin model ids in *one* place and treat them like
+dependencies with expiry dates. This outage needed no debugging skill — only
+an upstream calendar entry nobody was watching. A quarterly check of
+<https://console.groq.com/docs/deprecations> would have caught it in June.

@@ -24,7 +24,9 @@ primary_region = 'iad'
   # Explicit LLM defaults so a provider swap is a one-line fly.toml edit
   # (or a `fly secrets set` override) + redeploy — no code change per § 3.6.
   LLM_PROVIDER = 'groq'
-  LLM_MODEL = 'llama-3.3-70b-versatile'
+  # Groq retired llama-3.3-70b-versatile on 2026-08-16; openai/gpt-oss-120b is
+  # their official replacement (see docs/decisions.md § 8.15).
+  LLM_MODEL = 'openai/gpt-oss-120b'
   # RAG re-enabled after § 8.10 model swap complete: embedder is now
   # paraphrase-multilingual-MiniLM-L12-v2 (~220 MB, 384-dim) pre-baked
   # into the image, corpus re-ingested in Supabase with the new dim,

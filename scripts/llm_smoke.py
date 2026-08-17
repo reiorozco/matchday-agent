@@ -18,7 +18,7 @@ from langchain.chat_models import init_chat_model
 
 async def main() -> int:
     provider = os.environ.get("LLM_PROVIDER", "groq")
-    model = os.environ.get("LLM_MODEL", "llama-3.3-70b-versatile")
+    model = os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")
     model_id = f"{provider}:{model}"
 
     print(f"model_id: {model_id}")

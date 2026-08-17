@@ -69,7 +69,7 @@ def _ensure_dataset(client: Client, examples: list[dict[str, Any]], dataset_name
 
 def _resolve_model_id() -> str:
     provider = os.environ.get("LLM_PROVIDER", "groq")
-    model = os.environ.get("LLM_MODEL", "llama-3.3-70b-versatile")
+    model = os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")
     return f"{provider}:{model}"
 
 

@@ -25,7 +25,7 @@ Returns app metadata (used by the web's "about" page).
 {
   "name": "matchday-agent",
   "version": "0.1.0",
-  "model": "groq:llama-3.3-70b-versatile",
+  "model": "groq:openai/gpt-oss-120b",
   "tools": [
     "get_standings", "get_matches", "get_top_scorers",
     "find_team", "get_team_matches", "compare_teams",

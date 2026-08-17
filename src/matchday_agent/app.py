@@ -117,7 +117,7 @@ def _validate_provider_credentials(provider: str) -> None:
 
 def _resolve_model_id() -> str:
     provider = os.environ.get("LLM_PROVIDER", "groq")
-    model = os.environ.get("LLM_MODEL", "llama-3.3-70b-versatile")
+    model = os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")
     _validate_provider_credentials(provider)
     return f"{provider}:{model}"
 
