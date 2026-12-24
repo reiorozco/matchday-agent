@@ -13,6 +13,7 @@ Implementation: [`src/matchday_agent/app.py`](../src/matchday_agent/app.py).
 |--------|-----------------|------------------------------------------------|--------------------|
 | GET    | `/`             | App metadata (about-page)                      | unlimited          |
 | GET    | `/health`       | Wake probe (Fly.io + external monitors)        | unlimited          |
+| GET    | `/health/db`    | One real DB query (Supabase keep-alive)        | 6 req / min / IP   |
 | GET    | `/openapi.json` | Auto-generated OpenAPI schema (FastAPI)        | unlimited          |
 | POST   | `/chat`         | Non-streaming JSON in/out (evals + tests)      | 20 req/min per IP  |
 | POST   | `/chat/stream`  | SSE — primary path for the web                 | 20 req/min per IP  |
@@ -40,6 +41,18 @@ Wake probe for Fly.io. 200 as long as the process is alive.
 
 ```json
 { "ok": true, "version": "0.1.0" }
+```
+
+## `GET /health/db`
+
+Runs one cheap read (`SELECT EXISTS (SELECT 1 FROM documents)`) with a 10 s
+limit. Called by `.github/workflows/keep-alive.yml` so the Supabase Free project
+is not paused for inactivity. Failures are logged; the body never carries
+error details.
+
+```json
+{ "ok": true, "db": true }      // 200
+{ "ok": false, "db": false }    // 503
 ```
 
 ## `POST /chat` and `POST /chat/stream` — common request
@@ -226,6 +239,7 @@ Allowed headers: `Content-Type`, `X-Session-Id`.
 |---------------------|-------------------|
 | `GET /`             | unlimited         |
 | `GET /health`       | unlimited         |
+| `GET /health/db`    | 6 req / min / IP  |
 | `GET /openapi.json` | unlimited         |
 | `POST /chat`        | 20 req / min / IP |
 | `POST /chat/stream` | 20 req / min / IP |

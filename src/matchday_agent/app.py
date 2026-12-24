@@ -41,7 +41,7 @@ from starlette.status import HTTP_400_BAD_REQUEST, HTTP_429_TOO_MANY_REQUESTS, H
 from matchday_agent import __version__
 from matchday_agent.graph import build_agent
 from matchday_agent.landing import render_landing
-from matchday_agent.rag.store import close_pool
+from matchday_agent.rag.store import close_pool, ping
 from matchday_agent.streaming import extract_chunk_text
 from matchday_agent.tools.mcp_tools import MissingCredentialError, matchday_mcp_tools
 from matchday_agent.tools.rag import search_football_context
@@ -373,6 +373,27 @@ async def root(request: Request) -> Response:
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {"ok": True, "version": __version__}
+
+
+_HEALTH_DB_TIMEOUT_S = 10.0
+
+
+@app.get("/health/db")
+@limiter.limit("6/minute")
+async def health_db(request: Request) -> JSONResponse:
+    """Liveness plus one real query. Keeps the Supabase Free project active.
+
+    Called by .github/workflows/keep-alive.yml a few times a day; Supabase
+    pauses Free projects with too few user queries over 7 days
+    (docs/decisions.md § 9.5). Errors are logged, never returned.
+    """
+    try:
+        async with asyncio.timeout(_HEALTH_DB_TIMEOUT_S):
+            await ping()
+    except Exception:
+        logger.exception("Database health check failed")
+        return JSONResponse({"ok": False, "db": False}, status_code=503)
+    return JSONResponse({"ok": True, "db": True})
 
 
 @app.post("/chat", response_model=ChatResponse)
