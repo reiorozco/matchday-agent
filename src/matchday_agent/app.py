@@ -45,6 +45,11 @@ from matchday_agent.rag.store import close_pool
 from matchday_agent.streaming import extract_chunk_text
 from matchday_agent.tools.mcp_tools import MissingCredentialError, matchday_mcp_tools
 from matchday_agent.tools.rag import search_football_context
+from matchday_agent.usage import (
+    resolve_daily_cap,
+    seconds_until_utc_midnight,
+    try_consume_daily_request,
+)
 
 logger = logging.getLogger("matchday_agent.app")
 
@@ -69,6 +74,10 @@ _TOOL_ERROR_MARKERS = (
     "RAG search timed out",
     "temporarily unavailable",
 )
+
+
+class DailyCapExceededError(Exception):
+    """Raised when the global DAILY_REQUEST_CAP for the current UTC day is spent."""
 
 
 class ChatRequest(BaseModel):
@@ -246,6 +255,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("DATABASE_URL is not set — required for the checkpointer.")
     model_id = _resolve_model_id()
     model = init_chat_model(model_id, temperature=0.0)
+    daily_cap = resolve_daily_cap()
 
     async with AsyncExitStack() as stack:
         # Fail fast (bounded) if the database is unreachable: the process exits
@@ -276,7 +286,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.agent = agent
         app.state.model_id = model_id
         app.state.tool_names = [t.name for t in tools]
+        app.state.daily_cap = daily_cap
         yield
+
+
+async def _enforce_daily_cap(request: Request) -> None:
+    """Spend one unit of the global daily budget or raise DailyCapExceededError."""
+    if not await try_consume_daily_request(request.app.state.daily_cap):
+        raise DailyCapExceededError
+
+
+async def _daily_cap_exceeded_handler(request: Request, exc: Exception) -> Response:
+    # Same `{"error": ...}` body shape as slowapi's per-IP 429, which the
+    # matchday-mcp-web frontend already renders.
+    return JSONResponse(
+        status_code=HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "error": (
+                "Daily request limit for this demo has been reached. "
+                "Please try again tomorrow (resets at 00:00 UTC)."
+            )
+        },
+        headers={"Retry-After": str(seconds_until_utc_midnight())},
+    )
 
 
 def _client_ip(request: Request) -> str:
@@ -302,6 +334,7 @@ app = FastAPI(
 )
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, cast(Any, _rate_limit_exceeded_handler))
+app.add_exception_handler(DailyCapExceededError, _daily_cap_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
@@ -350,6 +383,7 @@ async def chat(
     x_session_id: str | None = Header(default=None, alias="X-Session-Id"),
 ) -> ChatResponse:
     session_id = _validate_session_id(x_session_id)
+    await _enforce_daily_cap(request)
     agent = request.app.state.agent
     config: dict[str, Any] = {"configurable": {"thread_id": session_id}}
     try:
@@ -387,6 +421,7 @@ async def chat_stream(
     x_session_id: str | None = Header(default=None, alias="X-Session-Id"),
 ) -> EventSourceResponse:
     session_id = _validate_session_id(x_session_id)
+    await _enforce_daily_cap(request)
     agent = request.app.state.agent
     return EventSourceResponse(_sse_events(agent, body.message, session_id))
 
