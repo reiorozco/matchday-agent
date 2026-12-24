@@ -18,7 +18,7 @@ from mcp.client.stdio import get_default_environment, stdio_client
 # Pinned so the runtime spawns exactly the version warmed into the image cache
 # by the Dockerfile (keep both in sync). Floating `latest` would let any new npm
 # release reach prod on the next cold start without review.
-MATCHDAY_MCP_PACKAGE = "matchday-mcp@0.1.0"
+MATCHDAY_MCP_PACKAGE = "matchday-mcp@0.1.1"
 
 
 class MissingCredentialError(RuntimeError):

@@ -3070,6 +3070,6 @@ special case is unchanged.
 - `langgraph-sdk` 0.4.17 now depends on `meteorjson` (Trail of Bits'
   orjson fork) instead of orjson.
 - Docker base `node:20-slim` (EOL 2026-04) → `node:24-slim` (LTS).
-- `matchday-mcp` pinned to `0.1.0` in both `mcp_tools.py` and the
+- `matchday-mcp` pinned (now `0.1.1`) in both `mcp_tools.py` and the
   Dockerfile warm-up, instead of floating `latest` on every cold start.
 
