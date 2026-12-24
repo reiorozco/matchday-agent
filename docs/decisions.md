@@ -3073,3 +3073,20 @@ special case is unchanged.
 - `matchday-mcp` pinned (now `0.1.1`) in both `mcp_tools.py` and the
   Dockerfile warm-up, instead of floating `latest` on every cold start.
 
+## 9.5 — Keep the Supabase Free project active
+
+The project was recreated in December 2026 because the old one sat paused past
+the restore window. Supabase pauses Free projects that "show low activity over
+a 7-day period"; "typically a few user requests to the database each day" is
+enough ([Project Pausing](https://supabase.com/docs/guides/platform/free-project-pausing)).
+
+- `GET /health/db` runs one real read on `documents` (10 s limit, 6/min per
+  IP, 503 without details on failure). Plain `/health` only touches the DB
+  on a cold start, so it is not a reliable keep-alive.
+- `.github/workflows/keep-alive.yml` calls it three times a day at :23,
+  off the top of the hour where GitHub delays scheduled runs. No secret is
+  needed. Each call wakes the Fly machine for a few minutes; cost stays ≈ $0.
+- Limit: GitHub disables schedules in public repos after 60 days without
+  repository activity. If that happens, `gh workflow enable keep-alive.yml`.
+  Supabase also emails a warning about a week before pausing.
+- Alternative discarded: Supabase Pro (never paused), not worth it for a demo.

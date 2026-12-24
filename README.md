@@ -59,6 +59,7 @@ The agent mirrors your language — try `"message":"Compará Real Madrid vs Barc
 |--------|-------------------|-------------------------------------------|--------------------|
 | GET    | `/`               | App metadata (name, version, model, 7 tools) | unlimited       |
 | GET    | `/health`         | Fly.io wake probe                         | unlimited          |
+| GET    | `/health/db`      | One real DB query (Supabase keep-alive)   | 6/min per IP       |
 | GET    | `/openapi.json`   | Auto-generated OpenAPI schema             | unlimited          |
 | POST   | `/chat`           | Non-streaming JSON (evals, tests)         | 20 req/min per IP  |
 | POST   | `/chat/stream`    | SSE — primary path for the web            | 20 req/min per IP  |

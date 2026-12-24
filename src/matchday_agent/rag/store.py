@@ -54,6 +54,18 @@ async def close_pool() -> None:
         _pool = None
 
 
+async def ping() -> None:
+    """Run one cheap read against the corpus table; raise if the DB is unreachable.
+
+    Backs GET /health/db, which the keep-alive workflow calls so the Supabase
+    Free project sees real queries every day and is not paused for inactivity.
+    """
+    pool = await get_pool()
+    async with pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute("SELECT EXISTS (SELECT 1 FROM documents)")
+        await cur.fetchone()
+
+
 async def similar(
     query_vec: list[float], k: int = 5, lang: str | None = None
 ) -> list[dict[str, Any]]:
