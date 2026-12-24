@@ -14,6 +14,7 @@ The compiled graph is shared across all requests; per-request state
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -48,6 +49,10 @@ from matchday_agent.tools.rag import search_football_context
 logger = logging.getLogger("matchday_agent.app")
 
 _RATE_LIMIT = "20/minute"
+# Upper bound for opening the checkpointer connection + `setup()` at boot.
+# Without it a dead/paused database left the machine stuck in startup until
+# Fly's proxy gave up (~45 s of 503s, no app log). See decisions.md § 9.2.
+_STARTUP_DB_TIMEOUT_S = 20.0
 _GENERIC_ERROR_MESSAGE = "The agent hit an unexpected error. Please try again in a moment."
 _TOOL_RESULT_SUMMARY_CHARS = 300
 _RAG_TOOL_NAME = "search_football_context"
@@ -243,8 +248,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     model = init_chat_model(model_id, temperature=0.0)
 
     async with AsyncExitStack() as stack:
-        checkpointer = await stack.enter_async_context(AsyncPostgresSaver.from_conn_string(dsn))
-        await checkpointer.setup()
+        # Fail fast (bounded) if the database is unreachable: the process exits
+        # with an explicit log line instead of hanging in startup. /health is
+        # only served once this succeeds. See decisions.md § 9.2.
+        try:
+            async with asyncio.timeout(_STARTUP_DB_TIMEOUT_S):
+                checkpointer = await stack.enter_async_context(
+                    AsyncPostgresSaver.from_conn_string(dsn)
+                )
+                await checkpointer.setup()
+        except Exception as e:
+            logger.critical(
+                "Startup aborted: database unreachable within %.0fs (%s). "
+                "Check that the Supabase project is active and DATABASE_URL is current.",
+                _STARTUP_DB_TIMEOUT_S,
+                type(e).__name__,
+            )
+            raise RuntimeError("Database unreachable at startup.") from e
         stack.push_async_callback(close_pool)
         try:
             mcp_tools = await stack.enter_async_context(matchday_mcp_tools())
