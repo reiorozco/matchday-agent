@@ -2991,3 +2991,85 @@ Options if this ever needs to be better, cheapest first:
 dependencies with expiry dates. This outage needed no debugging skill — only
 an upstream calendar entry nobody was watching. A quarterly check of
 <https://console.groq.com/docs/deprecations> would have caught it in June.
+
+---
+
+# 9. Revival (2026-12-24)
+
+**Trigger**: `/health` returned 503 after ~45 s. The Supabase project
+`matchday-dev` (`vdggittczhvvszguqxez`, `ca-central-1`) had been paused for
+~4 months by the free-tier inactivity policy, past the dashboard restore
+window. The app's lifespan opens the checkpointer before serving, so the
+machine never became healthy.
+
+**Database recreated from scratch** (owner-approved; conversation history in
+the old checkpointer was not preserved): new project `matchday-agent`,
+ref `awvekxpadpjvhphvzqnx`, region `us-east-1` (same metro as Fly `iad`).
+Order matters because 001 alters tables that `AsyncPostgresSaver.setup()`
+creates:
+
+1. `db/schema.sql` (pgvector now created `WITH SCHEMA extensions`, matching
+   the old project and Supabase's advisor).
+2. `AsyncPostgresSaver.setup()` (checkpointer tables).
+3. `db/migrations/001_enable_rls_public_tables.sql`,
+   `db/migrations/002_daily_request_counts.sql`.
+4. `scripts/ingest_wikipedia.py`: 2 426 rows (1 180 EN + 1 246 ES).
+
+All applied with `supabase db query --remote=<ref> --yes -f <file>`.
+`DATABASE_URL` keeps the § 0.4 shape (session pooler, port 5432,
+`postgres.<REF>`, `sslmode=require`), but the pooler host for this project is
+**`aws-2-us-east-1.pooler.supabase.com`** — `aws-0`/`aws-1` answer
+"tenant/user not found". Always copy the host from the dashboard's Connect
+panel instead of assuming `aws-0`.
+
+**Free-tier caveat**: Supabase pauses free projects after ~7 days without
+activity. Scale-to-zero on Fly plus sparse demo traffic makes this likely to
+recur; a cheap keep-alive (scheduled request) or a paid plan avoids it.
+
+## 9.1 — Global daily request cap (`DAILY_REQUEST_CAP`)
+
+`/chat` and `/chat/stream` are public and unauthenticated. slowapi limits each
+IP to 20/min, but many IPs together could still drain the LLM quota. Added a
+global counter, one row per UTC day in `public.daily_request_counts`, bumped
+with a single `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < cap
+RETURNING` statement: atomic under concurrency (verified: 6 concurrent
+requests at cap 3 → exactly 3 allowed) and never grows past the cap.
+Persisted in Postgres rather than memory because Fly scale-to-zero restarts
+would reset an in-process counter. Over the cap → HTTP 429 with the same
+`{"error": ...}` body as slowapi plus `Retry-After` until 00:00 UTC.
+Default 200 (`fly.toml [env]`); `0` is a kill switch; invalid values fail
+startup.
+
+## 9.2 — Fail fast when the database is down at boot
+
+Chosen over a "degraded mode" where `/health` reports 503 while the app
+keeps running: the app cannot serve any chat without the checkpointer, and
+a degraded process would need its own reconnect logic to recover. Instead
+the checkpointer open + `setup()` run under a 20 s `asyncio.timeout`; on
+failure the lifespan logs one explicit CRITICAL line ("Startup aborted:
+database unreachable ...") and raises, uvicorn exits, and `fly logs` shows
+the cause. `/health` stays a pure liveness probe: it is only served after the
+database was reached.
+
+## 9.3 — Error frames no longer echo `str(exc)`
+
+`_format_error_frame` used to return `type(exc).__name__` + `str(exc)` for
+unknown errors, which can include provider payloads, SQL or connection
+details. Unknown errors now log the traceback server-side and return
+`{"code": "InternalError", "message": <generic>}`. The Groq `RateLimit`
+special case is unchanged.
+
+## 9.4 — Dependency and image updates
+
+- `uv lock --upgrade-package` for packages with known advisories (mcp
+  1.30.0, langgraph-checkpoint-postgres 3.1.3 — pin bumped in
+  `pyproject.toml`, pyjwt, urllib3, cryptography, certifi, filelock,
+  langgraph-sdk, pyasn1, orjson) plus fastembed 0.10.0 so pillow can reach
+  13.0.0. `pip-audit`: 124 findings in 11 packages → 9 in 2 packages
+  (orjson 3.13.0 and one pillow advisory, no fixed release yet).
+- `langgraph-sdk` 0.4.17 now depends on `meteorjson` (Trail of Bits'
+  orjson fork) instead of orjson.
+- Docker base `node:20-slim` (EOL 2026-04) → `node:24-slim` (LTS).
+- `matchday-mcp` pinned to `0.1.0` in both `mcp_tools.py` and the
+  Dockerfile warm-up, instead of floating `latest` on every cold start.
+

@@ -15,6 +15,11 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import get_default_environment, stdio_client
 
+# Pinned so the runtime spawns exactly the version warmed into the image cache
+# by the Dockerfile (keep both in sync). Floating `latest` would let any new npm
+# release reach prod on the next cold start without review.
+MATCHDAY_MCP_PACKAGE = "matchday-mcp@0.1.0"
+
 
 class MissingCredentialError(RuntimeError):
     """Raised when a required credential is missing from the environment."""
@@ -22,7 +27,7 @@ class MissingCredentialError(RuntimeError):
 
 @asynccontextmanager
 async def matchday_mcp_tools() -> AsyncGenerator[list[BaseTool]]:
-    """Spawn `npx -y matchday-mcp` over stdio and yield its tools as BaseTools.
+    """Spawn `npx -y matchday-mcp@<pinned>` over stdio and yield its tools as BaseTools.
 
     Reads FOOTBALL_DATA_TOKEN from the environment and forwards it to the
     subprocess. The stdio subprocess and the MCP `ClientSession` are closed
@@ -39,7 +44,7 @@ async def matchday_mcp_tools() -> AsyncGenerator[list[BaseTool]]:
 
     server_params = StdioServerParameters(
         command="npx",
-        args=["-y", "matchday-mcp"],
+        args=["-y", MATCHDAY_MCP_PACKAGE],
         env=subprocess_env,
     )
 

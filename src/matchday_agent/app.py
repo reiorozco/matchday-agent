@@ -14,7 +14,9 @@ The compiled graph is shared across all requests; per-request state
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import re
 import uuid
@@ -43,8 +45,20 @@ from matchday_agent.rag.store import close_pool
 from matchday_agent.streaming import extract_chunk_text
 from matchday_agent.tools.mcp_tools import MissingCredentialError, matchday_mcp_tools
 from matchday_agent.tools.rag import search_football_context
+from matchday_agent.usage import (
+    resolve_daily_cap,
+    seconds_until_utc_midnight,
+    try_consume_daily_request,
+)
+
+logger = logging.getLogger("matchday_agent.app")
 
 _RATE_LIMIT = "20/minute"
+# Upper bound for opening the checkpointer connection + `setup()` at boot.
+# Without it a dead/paused database left the machine stuck in startup until
+# Fly's proxy gave up (~45 s of 503s, no app log). See decisions.md § 9.2.
+_STARTUP_DB_TIMEOUT_S = 20.0
+_GENERIC_ERROR_MESSAGE = "The agent hit an unexpected error. Please try again in a moment."
 _TOOL_RESULT_SUMMARY_CHARS = 300
 _RAG_TOOL_NAME = "search_football_context"
 
@@ -60,6 +74,10 @@ _TOOL_ERROR_MARKERS = (
     "RAG search timed out",
     "temporarily unavailable",
 )
+
+
+class DailyCapExceededError(Exception):
+    """Raised when the global DAILY_REQUEST_CAP for the current UTC day is spent."""
 
 
 class ChatRequest(BaseModel):
@@ -173,10 +191,10 @@ def _format_error_frame(exc: BaseException) -> dict[str, str]:
 
     Shared shape across `/chat` (JSON HTTPException body) and `/chat/stream`
     (SSE `error` frame data). Special-cases known upstream provider errors
-    (Groq TPD RateLimitError) to friendlier code + message; falls back to
-    `type(exc).__name__` + `str(exc)` for unknown exceptions so debugging
-    stays cheap without leaking raw nested provider JSON to portfolio
-    demos. Documented in decisions.md § 8.8.
+    (Groq TPD RateLimitError) to friendlier code + message. Anything else is
+    logged server-side with its traceback and returned as a generic message:
+    `str(exc)` can carry provider payloads, SQL or connection details, so it
+    never reaches the client (decisions.md § 8.8, tightened in § 9.3).
     """
     if isinstance(exc, GroqRateLimitError):
         return {
@@ -186,7 +204,8 @@ def _format_error_frame(exc: BaseException) -> dict[str, str]:
                 "~15 minutes or upgrade to a paid Groq tier."
             ),
         }
-    return {"code": type(exc).__name__, "message": str(exc)}
+    logger.error("chat request failed: %s", type(exc).__name__, exc_info=exc)
+    return {"code": "InternalError", "message": _GENERIC_ERROR_MESSAGE}
 
 
 async def _repair_orphan_tool_calls(agent: Any, config: dict[str, Any]) -> None:
@@ -236,10 +255,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("DATABASE_URL is not set — required for the checkpointer.")
     model_id = _resolve_model_id()
     model = init_chat_model(model_id, temperature=0.0)
+    daily_cap = resolve_daily_cap()
 
     async with AsyncExitStack() as stack:
-        checkpointer = await stack.enter_async_context(AsyncPostgresSaver.from_conn_string(dsn))
-        await checkpointer.setup()
+        # Fail fast (bounded) if the database is unreachable: the process exits
+        # with an explicit log line instead of hanging in startup. /health is
+        # only served once this succeeds. See decisions.md § 9.2.
+        try:
+            async with asyncio.timeout(_STARTUP_DB_TIMEOUT_S):
+                checkpointer = await stack.enter_async_context(
+                    AsyncPostgresSaver.from_conn_string(dsn)
+                )
+                await checkpointer.setup()
+        except Exception as e:
+            logger.critical(
+                "Startup aborted: database unreachable within %.0fs (%s). "
+                "Check that the Supabase project is active and DATABASE_URL is current.",
+                _STARTUP_DB_TIMEOUT_S,
+                type(e).__name__,
+            )
+            raise RuntimeError("Database unreachable at startup.") from e
         stack.push_async_callback(close_pool)
         try:
             mcp_tools = await stack.enter_async_context(matchday_mcp_tools())
@@ -251,7 +286,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.agent = agent
         app.state.model_id = model_id
         app.state.tool_names = [t.name for t in tools]
+        app.state.daily_cap = daily_cap
         yield
+
+
+async def _enforce_daily_cap(request: Request) -> None:
+    """Spend one unit of the global daily budget or raise DailyCapExceededError."""
+    if not await try_consume_daily_request(request.app.state.daily_cap):
+        raise DailyCapExceededError
+
+
+async def _daily_cap_exceeded_handler(request: Request, exc: Exception) -> Response:
+    # Same `{"error": ...}` body shape as slowapi's per-IP 429, which the
+    # matchday-mcp-web frontend already renders.
+    return JSONResponse(
+        status_code=HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "error": (
+                "Daily request limit for this demo has been reached. "
+                "Please try again tomorrow (resets at 00:00 UTC)."
+            )
+        },
+        headers={"Retry-After": str(seconds_until_utc_midnight())},
+    )
 
 
 def _client_ip(request: Request) -> str:
@@ -277,6 +334,7 @@ app = FastAPI(
 )
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, cast(Any, _rate_limit_exceeded_handler))
+app.add_exception_handler(DailyCapExceededError, _daily_cap_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
@@ -325,6 +383,7 @@ async def chat(
     x_session_id: str | None = Header(default=None, alias="X-Session-Id"),
 ) -> ChatResponse:
     session_id = _validate_session_id(x_session_id)
+    await _enforce_daily_cap(request)
     agent = request.app.state.agent
     config: dict[str, Any] = {"configurable": {"thread_id": session_id}}
     try:
@@ -362,6 +421,7 @@ async def chat_stream(
     x_session_id: str | None = Header(default=None, alias="X-Session-Id"),
 ) -> EventSourceResponse:
     session_id = _validate_session_id(x_session_id)
+    await _enforce_daily_cap(request)
     agent = request.app.state.agent
     return EventSourceResponse(_sse_events(agent, body.message, session_id))
 

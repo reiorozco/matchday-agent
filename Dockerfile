@@ -1,8 +1,8 @@
-# Multi-stage build: Python 3.12 base + Node 20 runtime for `npx matchday-mcp`.
+# Multi-stage build: Python 3.12 base + Node 24 (LTS) runtime for `npx matchday-mcp`.
 # Validated in Phase 0 (docs/decisions.md § 0.2 and § 0.6). ~180 MB final image.
 
 # ── Stage 1: Node runtime, source of the binaries we copy over. ──────────────
-FROM node:20-slim AS node-base
+FROM node:24-slim AS node-base
 
 # ── Stage 2: Python app + copied Node binaries. ──────────────────────────────
 FROM python:3.12-slim
@@ -60,8 +60,9 @@ RUN uv sync --no-dev --frozen
 # Fail-fast sanity: matchday-mcp must be resolvable at build time. Running as
 # appuser populates /home/appuser/.npm so the runtime MCP subprocess spawned
 # by mcp_tools.py hits a warm cache instead of the ~500 ms npm fetch on the
-# first request.
-RUN npx -y matchday-mcp --version || (echo "npx matchday-mcp failed" && exit 1)
+# first request. Version pinned (same as mcp_tools.py) so a new npm release
+# never ships to prod without a rebuild + review.
+RUN npx -y matchday-mcp@0.1.0 --version || (echo "npx matchday-mcp@0.1.0 failed" && exit 1)
 
 EXPOSE 8080
 

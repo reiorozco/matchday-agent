@@ -4,10 +4,10 @@
 
 app = 'matchday-agent'
 
-# Phase 5 choice: `iad` (Ashburn, VA). Supabase Postgres lives in
-# `ca-central-1` (Montreal). `iad` is ~1000 km from Montreal vs. ~2500 km
-# for `mia` — cuts checkpointer + pgvector RTT roughly in half. `iad` is
-# also close to Vercel's edge for the `matchday-mcp-web` frontend.
+# `iad` (Ashburn, VA). Since the 2026-12 revival (decisions.md § 9) Supabase
+# Postgres lives in `us-east-1` (N. Virginia), same metro as `iad`, so
+# checkpointer + pgvector RTT is minimal. `iad` is also close to Vercel's
+# edge for the `matchday-mcp-web` frontend.
 primary_region = 'iad'
 
 [build]
@@ -32,6 +32,9 @@ primary_region = 'iad'
   # into the image, corpus re-ingested in Supabase with the new dim,
   # HNSW rebuilt with vector_cosine_ops. VM bumped to 1 GB (see [[vm]]).
   RAG_ENABLED = 'true'
+  # Global cost cap for the public, unauthenticated chat endpoints (requests
+  # per UTC day, shared across machines via Postgres). See decisions.md § 9.1.
+  DAILY_REQUEST_CAP = '200'
 
 [http_service]
   internal_port = 8080

@@ -87,6 +87,8 @@ from tool calls and RAG hits. Until then, the frontend can inline-parse the
 | 400    | `{ "detail": "X-Session-Id header is required (UUID v4)." }`            |
 | 422    | `{ "detail": [ { "loc": [...], "msg": "..." } ] }` (Pydantic validation)|
 | 429    | `{ "error": "Rate limit exceeded: 20 per 1 minute" }`                   |
+| 429    | `{ "error": "Daily request limit for this demo has been reached. ..." }` + `Retry-After` (global `DAILY_REQUEST_CAP`, resets 00:00 UTC; also applies to `/chat/stream` before the stream opens) |
+| 502    | `{ "detail": { "code": "InternalError", "message": "..." } }` (generic; details only in server logs) |
 
 ## `POST /chat/stream` — SSE event contract
 
@@ -188,12 +190,13 @@ Fires on any exception. Terminates the stream.
 
 ```
 event: error
-data: {"code": "TypeError", "message": "..."}
+data: {"code": "InternalError", "message": "..."}
 ```
 
-**v1 note — `code`**: the Python exception class name. Structured codes
-(`upstream_llm_timeout`, `rate_limit_exceeded`, ...) paired with
-`retry_after` are Phase 4+.
+**`code`**: `RateLimit` for the upstream LLM quota, otherwise
+`InternalError` with a generic message. Exception details are logged
+server-side only (since 2026-12, decisions.md § 9.3; previously the Python
+class name + `str(exc)` were sent to the client).
 
 ### `event: ping` (RESERVED — not emitted in v1)
 

@@ -9,7 +9,7 @@ Verifies:
 
 Run:
     # Session pooler (port 5432) — the v1 pinned DSN. See docs/decisions.md §0.4.
-    export DATABASE_URL='postgresql://postgres.vdggittczhvvszguqxez:<PASSWORD>@aws-0-ca-central-1.pooler.supabase.com:5432/postgres?sslmode=require'
+    export DATABASE_URL='postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-2-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require'
     # First run:
     uv run python scripts/checkpointer_smoke.py
     # Second run — should see counter increase from prior run.

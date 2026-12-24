@@ -62,12 +62,12 @@ class TestFormatToolInput:
 
 
 class TestFormatErrorFrame:
-    def test_generic_exception_falls_back_to_type_name_and_message(self) -> None:
-        error = ValueError("bad input")
-        assert _format_error_frame(error) == {
-            "code": "ValueError",
-            "message": "bad input",
-        }
+    def test_generic_exception_does_not_leak_details(self) -> None:
+        error = ValueError("connection to postgres://user:secret@host failed")
+        result = _format_error_frame(error)
+        assert result["code"] == "InternalError"
+        assert "secret" not in result["message"]
+        assert "postgres" not in result["message"]
 
     def test_groq_rate_limit_error_returns_friendly_code(self) -> None:
         response = httpx.Response(

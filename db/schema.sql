@@ -6,7 +6,7 @@
 -- do NOT touch those from here.
 
 -- pgvector extension. Idempotent.
-CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;
 
 -- Documents table for RAG on Wikipedia chunks.
 -- Vector dim = 384 (sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2;
