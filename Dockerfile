@@ -62,7 +62,7 @@ RUN uv sync --no-dev --frozen
 # by mcp_tools.py hits a warm cache instead of the ~500 ms npm fetch on the
 # first request. Version pinned (same as mcp_tools.py) so a new npm release
 # never ships to prod without a rebuild + review.
-RUN npx -y matchday-mcp@0.1.0 --version || (echo "npx matchday-mcp@0.1.0 failed" && exit 1)
+RUN npx -y matchday-mcp@0.1.1 --version || (echo "npx matchday-mcp@0.1.1 failed" && exit 1)
 
 EXPOSE 8080
 
