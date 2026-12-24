@@ -15,6 +15,7 @@ The compiled graph is shared across all requests; per-request state
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import uuid
@@ -44,7 +45,10 @@ from matchday_agent.streaming import extract_chunk_text
 from matchday_agent.tools.mcp_tools import MissingCredentialError, matchday_mcp_tools
 from matchday_agent.tools.rag import search_football_context
 
+logger = logging.getLogger("matchday_agent.app")
+
 _RATE_LIMIT = "20/minute"
+_GENERIC_ERROR_MESSAGE = "The agent hit an unexpected error. Please try again in a moment."
 _TOOL_RESULT_SUMMARY_CHARS = 300
 _RAG_TOOL_NAME = "search_football_context"
 
@@ -173,10 +177,10 @@ def _format_error_frame(exc: BaseException) -> dict[str, str]:
 
     Shared shape across `/chat` (JSON HTTPException body) and `/chat/stream`
     (SSE `error` frame data). Special-cases known upstream provider errors
-    (Groq TPD RateLimitError) to friendlier code + message; falls back to
-    `type(exc).__name__` + `str(exc)` for unknown exceptions so debugging
-    stays cheap without leaking raw nested provider JSON to portfolio
-    demos. Documented in decisions.md § 8.8.
+    (Groq TPD RateLimitError) to friendlier code + message. Anything else is
+    logged server-side with its traceback and returned as a generic message:
+    `str(exc)` can carry provider payloads, SQL or connection details, so it
+    never reaches the client (decisions.md § 8.8, tightened in § 9.3).
     """
     if isinstance(exc, GroqRateLimitError):
         return {
@@ -186,7 +190,8 @@ def _format_error_frame(exc: BaseException) -> dict[str, str]:
                 "~15 minutes or upgrade to a paid Groq tier."
             ),
         }
-    return {"code": type(exc).__name__, "message": str(exc)}
+    logger.error("chat request failed: %s", type(exc).__name__, exc_info=exc)
+    return {"code": "InternalError", "message": _GENERIC_ERROR_MESSAGE}
 
 
 async def _repair_orphan_tool_calls(agent: Any, config: dict[str, Any]) -> None:
