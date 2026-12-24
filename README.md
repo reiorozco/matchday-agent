@@ -125,6 +125,7 @@ Every env is documented inline in [.env.example](.env.example). Critical ones:
 | `DATABASE_URL`               | Supabase session-pooler DSN + `sslmode=require`. Used by both the checkpointer AND the RAG store. |
 | `FOOTBALL_DATA_TOKEN`        | Inherited by the `npx matchday-mcp` subprocess.                                 |
 | `ALLOWED_ORIGINS`            | Comma-separated CORS origins.                                                    |
+| `DAILY_REQUEST_CAP`          | Global cap on `/chat` + `/chat/stream` requests per UTC day (default `200`, `0` = block all). Counter persisted in Postgres; see [decisions.md § 9.1](docs/decisions.md). |
 
 **Never commit `.env`** (already `.gitignore`d). In production, all six real secrets live in `fly secrets set --stage`; the three non-secret runtime defaults (`LANGSMITH_TRACING`, `LLM_PROVIDER`, `LLM_MODEL`) sit in `fly.toml [env]`. Split rationale in [decisions.md § 5.8](docs/decisions.md).
 
@@ -140,7 +141,7 @@ web (Vercel) ── HTTP + SSE ──►  matchday-agent (Fly.io · iad · share
                                  │    └── 1 RAG tool   ◄──► Supabase pgvector (2 400 chunks · HNSW)
                                  │
                                  ├── AsyncPostgresSaver checkpointer
-                                 │        └── Supabase Postgres (session pooler · ca-central-1)
+                                 │        └── Supabase Postgres (session pooler · us-east-1)
                                  │
                                  └── LangSmith tracing (session_id + use_case + model + env)
 ```
